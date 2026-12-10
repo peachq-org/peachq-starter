@@ -35,7 +35,7 @@ mocks:{x!x}enlist (::); / dictionary from mock names to their original value etc
 unsetMocks:`$(); / list of variables that are mocked but were unset beforehand
 
 l:("  ";"   "); / stores log entries to allow generating HTML report if required.
-lg:{a:string[.z.t],$[type[x]=98h; "\r\n"; "  "],$[type[x] in 10 -10h; x; .Q.s x],"\r\n"; l::l,enlist a; if[not quiet; 1 a]; x};
+lg:{a:string[.z.t],$[type[x]=98h; "\r\n"; "  "],$[type[x] in 10 -10h; x; .Q.s x],"\r\n"; .qunit.l,:enlist a; if[not quiet; 1 a]; x};
 
 quiet:0b;
 / Stop qunit printing while it runs: the log still fills .qunit.l, and runTests still returns its table.
@@ -55,8 +55,8 @@ assertThat:{ [actual; relation; expected; msg]
     relationPassed:.[relation; (actual; expected); 0b];
     lg $[relationPassed; "passed"; "FAILED"]," -> ",msg;
     if[not relationPassed;
-        lg "expected = ",-3!expected;
-        lg "actual = ",-3!actual;];
+        lg "expected = ",200 sublist -3!expected;
+        lg "actual = ",200 sublist -3!actual;];
     ar::`actual`expected`msg!(actual;expected;msg);
     doCheck[relationPassed;"assertThatFAIL"];
     actual};
@@ -91,7 +91,7 @@ checkTable:{ [actual; expectedTbl]
 // @param msg Description of this test or related message
 // @return actual object
 assertEquals:{ [actual; expected; msg]
-    a:actual; e:expected; aTh:assertThat; / shortcuts
+    a:actual; e:expected; / shortcuts
     ar::`actual`expected`msg!(actual;expected;msg);
     if[a~e; :a];
     if[.Q.qt e;
@@ -99,6 +99,12 @@ assertEquals:{ [actual; expected; msg]
         doCheck[all/[a=e]; "assertEquals tables have same data"];
         :a];
     assertThat[a;~;e;msg]};
+
+// assertEquals with no message, for a test whose expression and expected value say it all
+eq:{[actual; expected] assertEquals[actual; expected; ""]};
+true:{[actual] assertTrue[actual; ""]};
+err:{[f; x] assertError[f; x; ""]};
+throws:{[f; x; e] assertThrows[f; x; e; ""]};
 
 // Assert that actual and expected values are almost equal i.e. that floating types 8/9h are within a small specified difference.
 // @param actual An object representing the actual result value
@@ -123,7 +129,7 @@ assertAlmostEquals:{ [actual; expected; permittedDifferenceInFloats]
         doCheck[key[a]~key e; "dict keys match"];
         (.z.s[;;permittedDifferenceInFloats].)  each  flip (value a;value e);
         :a];
-    if[0h=.Q.c.lty e;
+    if[i.isGeneralList e;
         (.z.s[;;permittedDifferenceInFloats].)  each  flip (a;e);
         :a];
     / List or atoms with types<>0 left
@@ -143,10 +149,11 @@ assertKnown:{ [actual; expectedFilename; msg]
     assertEquals[actual; getKnown expectedFilename; saveActual[actual; expectedFilename; msg]] };
 
 // Write actual under actualPath as the binary a later run is compared to, and beside it the .txt a reviewer reads:
-// the msg lines, then the rendering under a widened console.
-// @return the log message: the first msg line, as the .txt carries it
+// the msg lines, then the rendering under a widened console. Under useKnownMemoryStorage it only sets actualDict.
+// @return the log message: the first msg line, as the .txt carries it; the whole msg under useKnownMemoryStorage
 saveActual:{ [actual; expectedFilename; msg]
     fn:`$$[":"=first p:string expectedFilename; 1 _ p; p];
+    if[.qunit.useKnownMemoryStorage; .Q.dd[`.qunit.actualDict;fn] set actual; :msg];
     .Q.dd[actualPath;currentNamespaceBeingTested,fn] set actual;
     c:system "c"; system "c 2000 2000"; s:render actual; setConsole c;
     ln:$[count msg; "\n" vs msg; ()];
@@ -160,18 +167,28 @@ render:{ [actual]
     if[not isSummary actual; :enlist .Q.s actual];
     sec:{-1 _ .Q.s x};
     ("count ",string actual`count; sec actual`cols; "head"; sec actual`head; "tail"; sec actual`tail)};
+
 / by shape, so a value handed to assertKnown is only ever taken for a summary when it is one
 isSummary:{$[99h=type x; (key[x]~`count`cols`head`tail) and @[{`c`t`f`a`hash~cols x`cols}; x; 0b]; 0b]};
 
 knownPrecision:1e-6; / the one number assertAlmostKnown works to: the hash rounds floats to this step, the sample is compared within it
 / half-up to step y, staying float: no long overflow past ~9e12. mod nulls a null or an infinity, so x fills it back
 roundTo:{h:x+y%2; x^h-h mod y};
-/ the hash must forgive a float wherever assertAlmostEquals does: inside lists, dicts and nested tables too
+/ a general list, or a mapped one (77h anymap, 78-96h nested of type t-77, 97h nested sym enum), told by type alone
+i.isGeneralList:{t:type x; (0h=t) or t within 77 97h};
+
+/ the hash must forgive a float wherever assertAlmostEquals does: inside lists, dicts and nested tables too.  A general
+/ list with no item that can hold a float rounds its float atoms in one amend, dropping its attribute as each does
 roundDeep:{
-    $[(abs type x) in 8 9h; roundTo[x;knownPrecision];
-      0h=.Q.c.lty x; .z.s each x;
-      99h=type x; key[x]!.z.s value x;
-      98h=type x; flip .z.s flip x;
+    t:type x;
+    if[(abs t) in 8 9h; :roundTo[x;knownPrecision]];
+    if[i.isGeneralList x;
+        u:type each x;
+        if[t or any (u in 0 8 9 98 99h) or u within 77 97h; :.z.s each x];
+        x:`#x;
+        :$[count f:where u in -9 -8h; @[x; f; :; roundTo[x f; knownPrecision]]; x]];
+    $[99h=t; key[x]!.z.s value x;
+      98h=t; flip .z.s flip x;
       x]};
 
 / the golden stored for a table. sublist keeps a keyed table's keys, and an empty table still pins its schema
@@ -219,11 +236,17 @@ assertKnownRun:{ [func; arg]
     expectedFilename:testName,"_",cleanName (func;arg);
     assertKnown[value (func;arg); hsym `$expectedFilename; "knownRun:",-3!(func;arg)]};
 
-// Get a known binary file.
+/ 1b: known values go to and come from actualDict / expectedDict, keyed as the file would be named; the caller persists them
+useKnownMemoryStorage:0b;
+setUseKnownMemoryStorage:{[useIt] p:useKnownMemoryStorage; useKnownMemoryStorage::useIt; p};
+resetActualDict:{[] .qunit.actualDict:``!(::;::); };
+setExpectedDict:{[eDict] .qunit.expectedDict:eDict };
+
+// Get a known binary file, or under useKnownMemoryStorage its entry in expectedDict.
 // @param expectedFilename - Symbol - With filename containing binary kdb data with expected result.
 getKnown:{ [expectedFilename]
     fn:`$$[":"=first p:string expectedFilename; 1 _ p; p];
-    f:.Q.dd[expectedPath;currentNamespaceBeingTested,fn];
+    f:$[.qunit.useKnownMemoryStorage; .Q.dd[`.qunit.expectedDict;fn]; .Q.dd[expectedPath;currentNamespaceBeingTested,fn]];
     @[get; f; {$[.qunit.ignoreAllExceptions;`;`$"couldNotFindExpectedFilename ",x]}]};
 
 // Assert that executing a given function causes an error to be thrown
@@ -272,26 +295,34 @@ assertNotEmpty:{ [actual; msg]  assertThat[count actual;>;0; msg]};
 // @return the names deleted
 deleteGlobalTables:{ [] t:tables[]; if[count t; ![`.;();0b;t]]; t};
 
-// Call niladic f until check holds for its result, for up to 10 seconds. An error signalled by f or check counts as
-// not yet. Polls back off from 10ms, doubling up to 200ms; no sleep asked for ends past the deadline.
+// delete every global of the root namespace (tables, values, functions), never a namespace such as .qunit; the null
+// name a context may hold is kept, and with nothing to delete it deletes nothing, for the reason above
+// @return the names deleted
+deleteGlobals:{ [] g:(key `.) except `; if[count g; ![`.;();0b;g]]; g};
+
+waitMs:10000; / the budget waitFor and waitForOrElse wait for, in milliseconds
+
+// Call niladic f until check holds for its result, for up to waitMs milliseconds. An error signalled by f or check
+// counts as not yet. Polls back off from 10ms, doubling up to 200ms; no sleep asked for ends past the deadline.
 // @param f niladic function polled for a result
 // @param check unary function of f's result, true once it is ready; :: accepts any result not 0b, null or empty
 // @return the first result check accepted
-// @throws waitFor timeout naming the last error seen: waitFor timeout 10000ms, last: file
+// @throws waitFor timeout naming the budget and the last error seen: waitFor timeout <waitMs>ms, last: <error>
 waitFor:{ [f; check]
     c:$[(::)~check; {$[(::)~x; 0b; 0>type x; not (0b~x) or null x; 0<count x]}; check];
-    / a subprocess, not a busy-wait: this file runs standalone on kx q too, so no peachq builtin
+    / a subprocess, not a busy-wait: this file runs standalone on kx q too, so no peachq builtin.  Windows has no
+    / sleep command short of powershell, whose start alone is 250ms, so there the wait is a loop on the clock
     sleep:{ [ms] n:1|"j"$ms;
-        system $["w"=first string .z.o;
-            "powershell -nop -c Start-Sleep -Milliseconds ",string n;
-            "sleep ",string[n div 1000],".",-3#"00",string n mod 1000]};
-    t0:.z.p; w:10; e:"none";
+        $["w"=first string .z.o;
+            [t:.z.p+1000000*n; while[.z.p<t; ]];
+            system "sleep ",string[n div 1000],".",-3#"00",string n mod 1000]};
+    t0:.z.p; w:10; e:"none"; ms:waitMs;
     while[1b;
         a:.[{[f;c] r:f[]; $[c r; (`ok; r); (`no; ::)]}; (f; c); {(`err; x)}];
         if[`ok~a 0; :a 1];
         if[`err~a 0; e:a 1];
-        left:10000-1e-6*"j"$.z.p-t0;
-        if[left<=0; '"waitFor timeout 10000ms, last: ",e];
+        left:ms-1e-6*"j"$.z.p-t0;
+        if[left<=0; '"waitFor timeout ",string[ms],"ms, last: ",e];
         sleep w&left;
         w:200&2*w]};
 
@@ -306,10 +337,11 @@ waitForOrElse:{ [f; check; dflt] @[waitFor[f;]; check; dflt]};
 / @return string
 verdict:{ [resultTbl]
     s:resultTbl[`status] except `skip;
-    p:sum `pass=s;
+    p:sum s in `pass`kfail;
+    e:raze {[t; st; w] $[c:sum st=t`status; ", ",string[c]," ",w; ""]}[resultTbl]'[`kfail`xpass`skip; ("kfail";"xpass";"skipped")];
     $[p=n:count s;
-        "=== PASS - ",string[p]," of ",string[n]," ===";
-        "=== FAILED - ",string[p]," of ",string[n]," passed, ",string[n-p]," failed ==="]};
+        "=== PASS - ",string[p]," of ",string[n],e," ===";
+        "=== FAILED - ",string[p]," of ",string[n]," passed, ",string[n-p]," failed",e," ==="]};
 
 / Run all tests in selected namespaces, return table of pass/fails/timings.
 / @param nsList symbol list of namespaces that contains test e.g. `.mytests`yourtests, run as named; or :: for every
@@ -340,8 +372,9 @@ runTests:{ [nsList]
     if[0=count a; 'noTestsFound];
     // if no parameters actually used, remove the column
     a:$[all ()~/:a`parameter; delete parameter from a; a];
-    / what failed goes first, and stays first: `error and `fail sort ahead of `pass, and `skip after it
-    a:`status xasc a uj ([] status:(count sk)#`skip; name:sk; namespace:sk);
+    / what failed goes first, and stays first
+    a:a uj ([] status:(count sk)#`skip; name:sk; namespace:sk);
+    a:a iasc `xpass`error`fail`pass`kfail`skip?a`status;
     / the verdict leads so a long table cannot push it off the top, and trails so
     / it is the last line on screen but one: what was skipped is the last. The table between them is still the return.
     v:verdict a;
@@ -356,8 +389,16 @@ findFuncs:{ [ns; pattern; logEmpty]
         if[logEmpty or 0<count fl; lg pattern," found: `","`" sv string fl];
         $[ns~`.; fl; `${"." sv x} each string ns,/:fl]};
 
-/ attempt to run 0-arg function or throw an error
-run:{@[value lg x;::;{'lg "setUpError",x}]};        
+/ Run fixture functions in turn: "" when all ran, else the first error's text, so the caller fails only what it owns
+/ and the run goes on. In debug mode an error is not caught, as a test's is not.
+run:{ [fl] $[debug; [{(value lg x)[]} each fl; ""]; @[{{(value lg x)[]} each x; ""}; fl; {lg "fixtureError ",x; x}]]};
+
+/ the result row of a test whose fixture failed: error, unless its config skips it; a knownFail reads as kfail
+fixtureRow:{ [fn; msg]
+    c:getConf fn; k:`result`time`mem`status`actual`expected`msg`maxTime`maxMem;
+    if[count c`skip; :k!(::;0N;0N;`skip;`;`;c`skip;c`maxTime;c`maxMem)];
+    r:k!(::;0N;0N;`error;`;`;msg;c`maxTime;c`maxMem);
+    $[count c`knownFail; r,`status`msg!(`kfail;c`knownFail); r]};
         
 
 / Run all tests for a single namespace, return table of pass/fails/timings.
@@ -369,32 +410,34 @@ runNsTests:{ [ns]
     / 0b: a sweep that found nothing says nothing. Every namespace announcing every
     / fixture pattern it does not have is most of what buries the result table.
     ff:findFuncs[ns;;0b];
-    run each findFuncs[ns;"beforeParameters*";0b];
+    / an after* fixture failed: the block's passing rows are errors, the rest keep what they found
+    afterFailed:{ [t; m] update status:`error, msg:(count i)#enlist m from t where status=`pass};
+    bp:run findFuncs[ns;"beforeParameters*";0b];
     pFunc:first findFuncs[ns;"parameters*";0b];
-    pVals:$[0<count pFunc; @[run;pFunc;()]; ()];
+    pVals:$[0<count pFunc; @[{(value lg x)[]}; pFunc; ()]; ()];
     if[count pVals; lg "parameters = ",-3!pVals];
     idx:0;
     c:();
     do[max 1,count pVals;
         if[count pVals; lg "parameter = ",-3!pVals idx];
         @[ns;`parameter;:;pVals idx];
-        run each ff "beforeNamespace*";
+        be:$[count bp; "beforeParameters: ",bp; count e:run ff "beforeNamespace*"; "beforeNamespace: ",e; ""];
         testList: ff "test*";
-        runRes: runTest each  testList;
+        runRes: $[count be; fixtureRow[;be] each testList; runTest each testList];
         / a namespace with setup but no tests yet runs none and answers ()
         if[count testList; runRes:update parameter:(count testList)#enlist pVals idx from runRes];
+        if[count e:run ff "afterNamespace*"; runRes:afterFailed[runRes; "afterNamespace: ",e]];
         / uj, not comma: peachq signals type joining a typed column onto a general one; for same-column tables they agree
         c:$[count c; c uj runRes; runRes];
-        run each ff "afterNamespace*";
         idx+:1];
-    run each findFuncs[ns;"afterParameters*";0b];
+    if[count e:run findFuncs[ns;"afterParameters*";0b]; c:afterFailed[c; "afterParameters: ",e]];
     if[0=count c; :()];
     / c holds one block of testList rows per parameter, so the names cycle
     `status`name`result`actual`expected`msg`time`mem xcols update namespace:ns,name:(count c)#testList from c };
     
 / for fully specified test function in namespace get its config dictionary.
 getConf:{ [fn]     
-    d:`maxTime`maxMem!(0Wj;0Wj); / default
+    d:`maxTime`maxMem`knownFail`skip!(0Wj;0Wj;"";""); / default
     conf: @[{{ .[`$".",string x 1;`qunitConfig,x 2] }` vs x}; fn; ``!``];
     $[99h~type conf; d,conf; d]};
     
@@ -406,23 +449,31 @@ runTest:{ [fn]
     // check single arg function
     validTest:$[100h~type vFn:value fn; $[1~count (value vFn) 1; 1b; 0b]; 0b];
     if[not validTest; :(0b;0b;"test should be single arg function")];
+    c:getConf fn;
+    if[count c`skip; lg "skipped -> ",c`skip;
+        :`result`time`mem`status`actual`expected`msg`maxTime`maxMem!(::;0N;0N;`skip;`;`;c`skip;c`maxTime;c`maxMem)];
     failFlag:: 0b;
     ar::EMPTYAR;
     // run setUp*
     ns:();
     if[2<=sum "."=a:string fn; 
         ns:`$(last ss[a;"."])#a;
-        run each findFuncs[ns;"setUp*";0b]];
+        if[count e:run findFuncs[ns;"setUp*";0b];
+            run findFuncs[ns;"tearDown*";0b];
+            :fixtureRow[fn; "setUp: ",e]]];
     // run actual test
 /   r:@[{(1b; value[x] y)}[fn;]; ::; {(0b;x)}]; / safer non escaping version.
     r:value "{a:system \"ts .qunit.r:@[{(1b; value[`",string[fn],"] x)}; ::",$[debug;"";"; {(0b;x)}"],"];\"; `ran`result`time`mem!.qunit.r,a}[]";
     if[not r `ran; lg "test threw exception"];
-    if[count ns; run each findFuncs[ns;"tearDown*";0b]];
+    td:$[count ns; run findFuncs[ns;"tearDown*";0b]; ""];
     // cleanup dict format
     r[`status]: $[failFlag; `fail; $[not r `ran; `error; `pass]];
-    r,:ar,`maxTime`maxMem#getConf fn; / show last assert on failure
+    r,:ar,`maxTime`maxMem#c; / show last assert on failure
+    if[count[td] and `pass=r`status; r[`status`msg]:(`error; "tearDown: ",td)];
     if[not[failFlag] and any r[`time`mem]>r`maxTime`maxMem;
         r[`status`msg]:(`fail;"exceeded max config time/mem")];
+    if[count k:c`knownFail;
+        r[`status`msg]:$[`pass=r`status; (`xpass;"known failure now passes: ",k); (`kfail;k)]];
     `ran _ r};    
 
 mock:{ [name; val]
@@ -483,6 +534,7 @@ generateReport:{ [runTestsResult; path]
     origC:system "c";
     system "c 2000 2000";
     f:hopen @[hdel; path; path];
+    / @qlintsuppress LINE_LENGTH(1) a long HTML string literal, kept whole
     f "<html xmlns='http://www.w3.org/1999/xhtml' xml:lang='en' ><head><meta http-equiv='content-type' content='text/html; charset=iso-8859-1' /><title>qUnit Run - TimeStored.com</title><link rel='stylesheet' href='http://www.timestored.com/css/qunit.css' type='text/css' media='screen' /><link rel='shortcut icon' type='image/png' href='http://www.timestored.com/favicon.png' /></head><body><div id='wrap'><div id='page'><div id='header'><h2><a class='qlogo' href='http://www.timestored.com/kdb-guides/kdb-regression-unit-tests?utm_source=qunitrun&utm_medium=app&utm_campaign=qunitrun' target='a'>q<span>Unit</span></a> - <a target='a' href='http://www.timestored.com'>TimeStored.com</a></h2></div><div id='main'>";
     f formatTable update cssClass:status from delete actual,expected,result,msg from runTestsResult;
     testToHtml:{ [f; testDict]
@@ -490,10 +542,11 @@ generateReport:{ [runTestsResult; path]
         f "<textarea class='actual'>",.Q.s[testDict`actual],"</textarea>";
         f "<textarea class='expected'>",.Q.s[testDict`expected],"</textarea></div>";
         };
-    testToHtml[f;] each select from runTestsResult where status=`fail;
+    testToHtml[f;] each select from runTestsResult where status in `fail`xpass;
     f "<h2>Log</h2><textarea class='log'>";
     f each 2 _ .qunit.l;
     f "</textarea>";
+    / @qlintsuppress LINE_LENGTH(1) a long HTML string literal, kept whole
     f "<script src='http://www.timestored.com/js/qunit.js'></script></div><div id='footer'> <p>&copy; 2013 <a class='qlogo' href='http://www.timestored.com/kdb-guides/kdb-regression-unit-tests?utm_source=qunitrun&utm_medium=app&utm_campaign=qunitrun' target='a'>q<span>Unit</span></a> | <a target='a' href='http://www.timestored.com'>TimeStored.com</a> | <a target='a' href='http://www.timestored.com/kdb-training?utm_source=qunitrun&utm_medium=app&utm_campaign=qunitrun'>KDB Training</a> | <a target='a' href='http://www.timestored.com/contact?utm_source=qunitrun&utm_medium=app&utm_campaign=qunitrun'>Contact Us</a></p></div></div></div>";
     hclose f;
     setConsole origC;
@@ -512,14 +565,14 @@ junit:{ [results]
     if[not `parameter in cols t; t:update parameter:(count t)#enlist () from t];
     origC:system "c"; system "c 2000 2000";
     attrs:{" " sv {string[x],"=\"",xmlText[y],"\""}'[key x; value x]};
-    tally:{`tests`failures`errors`skipped`time!(string count[x],sum each x[`status]=/:`fail`error`skip),
+    tally:{`tests`failures`errors`skipped`time!(string count[x],sum each x[`status] in/:(`fail`xpass;`error;`skip`kfail)),
         enlist string sum[x`time]%1000};
     txt:{$[10h=abs type x; (),x; -11h=type x; string x; -3!x]};
     case:{ [attrs; txt; r]
         n:string[last ` vs r`name],$[0=count p:r`parameter; ""; "[",(-3!p),"]"];
         a:"<testcase ",attrs `classname`name`time!(string r`namespace; n; string r[`time]%1000);
         $[`pass=s:r`status; enlist a,"/>";
-          `skip=s; (a,">"; "<skipped/>"; "</testcase>");
+          s in `skip`kfail; (a,">"; $[count m:txt r`msg; "<skipped message=\"",xmlText[m],"\"/>"; "<skipped/>"]; "</testcase>");
           `error=s; (a,">"; "<error message=\"",xmlText[txt r`result],"\"/>"; "</testcase>");
           (a,">"; "<failure message=\"",xmlText[txt r`msg],"\">",xmlText["expected: ",-3!r`expected];
             xmlText["actual: ",-3!r`actual],"</failure>"; "</testcase>")]}[attrs; txt];

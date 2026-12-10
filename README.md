@@ -1,7 +1,7 @@
 # peachq-starter
 
-Run your q project's tests in GitHub Actions on [peachq](https://github.com/peachq-org/peachq), an open-source (MIT)
-q that any runner may download. Click **Use this template**, or copy the workflow below.
+Run your q project's tests in GitHub Actions on [peachq](https://github.com/peachq-org/peachq), a q that any runner
+may download and use for CI (see [peachq's license](#peachqs-license)). Click **Use this template**, or copy the workflow below.
 
 ```yaml
 # .github/workflows/peachq.yml
@@ -10,7 +10,7 @@ steps:
     with: {persist-credentials: false}
   - uses: peachq-org/setup-peachq@v1.1.0
     with:
-      version: 0.92.20261118
+      version: 0.94.20261210
   - run: $QCMD tests/run.q -classic
   - if: always()
     uses: actions/upload-artifact@<sha>
@@ -23,7 +23,8 @@ This repo is that workflow plus one small project:
 - `tests/mathTest.q` holds the [qunit](tests/qunit.q) tests.
 - `tests/run.q` runs them, writes `junit.xml`, and exits 1 if any test fails.
 
-`-classic` gives kdb+'s display and error text, so tests written against kdb+ output compare like for like. Each
+`-classic` gives kdb+'s display and error text, so tests written against kdb+ output compare like for like. It is
+peachq's default from 0.94; passing it keeps the same behaviour on older pins. Each
 engine's arguments go after the script: `q [file] [-options]`. The workflow runs on Linux; add `macos-latest` or
 `windows-latest` if you ship there. Its steps run in bash on every runner (`defaults: run: shell: bash`), so on Windows
 `$QCMD` still works instead of being an empty PowerShell variable. To install peachq without a third-party action, see
@@ -48,6 +49,14 @@ verdict. Upload whatever JUnit XML it writes as `peachq-junit`.
 
 If some tests are known to fail on peachq, list them however your runner allows. Think a failure is a peachq bug? Raise an issue: https://github.com/peachq-org/peachq/issues/new?template=compat.yml
 
-## Licence
+## License
 
-MIT, see [LICENSE](LICENSE). `tests/qunit.q` is © TimeStored, MIT (SPDX header in the file).
+This template is MIT, see [LICENSE](LICENSE). `tests/qunit.q` is © TimeStored, MIT (SPDX header in the file).
+
+### peachq's license
+
+From 0.94, peachq itself is licensed under the Business Source License 1.1 (Licensor TimeStored Ltd). Anyone may use
+it for anything other than production: development, testing, CI and evaluation are non-production, so running your
+tests with this workflow is free. Individuals may also use it in production for their own personal purposes;
+production use by a company needs a commercial license. Each version becomes MIT two years after it is published, and
+versions before 0.94 are MIT. Terms: [peachq.org/license](https://peachq.org/license).
